@@ -63,6 +63,24 @@ const FATAL_SWAP_ERROR_CODES = new Set([
 ]);
 const textEncoder = new TextEncoder();
 
+// Adds the likely fix to an error the app developer sees in the console. The
+// error code stays the same. Browsers hide why they blocked a call, so a blocked
+// website looks like any other network error.
+function addHint(err) {
+  if (!(err instanceof ApiClayError) || (err.code !== "NETWORK_ERROR" && err.code !== "ORIGIN_NOT_ALLOWED")) return err;
+  let hint = "";
+  if (typeof globalThis.document !== "undefined") {
+    const origin = String(globalThis.location?.origin || "");
+    if (origin.startsWith("https://")) {
+      hint = `If ${origin} is not in this app's websites, add it at https://apiclay.com/dashboard/client-apps`;
+    }
+  } else if (err.code === "ORIGIN_NOT_ALLOWED" && globalThis.process?.versions?.node) {
+    hint = "@apiclay/web runs only in the browser. Call it from a browser component ('use client' in Next.js), not from server code";
+  }
+  if (hint && !err.message.includes(hint)) err.message = `${err.message.replace(/[.\s]+$/, "")}. ${hint}.`;
+  return err;
+}
+
 function isDeadPassResponse(status, code) {
   return (status === 401 || status === 403) && DEAD_PASS_ERROR_CODES.has(String(code || ""));
 }
@@ -348,6 +366,8 @@ export class ApiClayClient {
     this._storage = resolveBrowserStorage(storage);
     this._attestationProvider = attestationProvider || null;
     this._attestationMode = cleanAttMode;
+    // Native apps pass their own fetch; the website hints do not apply to them.
+    this._hints = typeof fetchImpl !== "function";
     this._fetch =
       typeof fetchImpl === "function"
         ? fetchImpl
@@ -869,6 +889,14 @@ export class ApiClayClient {
   }
 
   async call(route, params = {}, options = {}) {
+    try {
+      return await this._call(route, params, options);
+    } catch (err) {
+      throw this._hints ? addHint(err) : err;
+    }
+  }
+
+  async _call(route, params, options) {
     const cleanRoute = validateRoute(route);
     const isExtract = cleanRoute.toLowerCase() === "apiclay/extract";
     const hasExtractUrls = isExtract && Array.isArray(params?.urls);
@@ -900,7 +928,7 @@ export class ApiClayClient {
           );
           results.push({ ok: true, urls: slice, data: part });
         } catch (err) {
-          results.push({ ok: false, urls: slice, error: err });
+          results.push({ ok: false, urls: slice, error: this._hints ? addHint(err) : err });
           if (err instanceof ApiClayError && (FATAL_BATCH_ERROR_CODES.has(err.code) || err.code === "REQUEST_ABORTED")) {
             break;
           }

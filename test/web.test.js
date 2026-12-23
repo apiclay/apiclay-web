@@ -697,3 +697,51 @@ test("attested swap keeps valid pass on transient /nonce or attestSwap failure a
 });
 
 
+
+test("a blocked website and server code get a message that names the fix", async () => {
+  const saved = { fetch: globalThis.fetch, document: globalThis.document, location: globalThis.location };
+  const failCall = async (options = {}) => {
+    const c = new ApiClayClient();
+    c.start({ appId: "app_hint1", storage: "memory", maxRetries: 0, ...options });
+    try {
+      await c.call("vendor/route");
+    } catch (err) {
+      return err;
+    }
+    return assert.fail("the call should fail");
+  };
+  const blocked = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  const refused = async () => jsonRes({ code: "ORIGIN_NOT_ALLOWED", message: "Origin not allowed" }, 403);
+  try {
+    // Server code (Node): no document.
+    globalThis.fetch = refused;
+    let err = await failCall();
+    assert.equal(err.code, "ORIGIN_NOT_ALLOWED");
+    assert.match(err.message, /^Origin not allowed\. @apiclay\/web runs only in the browser.*'use client'/);
+    globalThis.fetch = blocked;
+    assert.equal((await failCall()).message, "Failed to fetch");
+
+    // Browser: the exact address is named, for a hidden block and for a readable refusal.
+    globalThis.document = {};
+    globalThis.location = { origin: "https://shop.example" };
+    for (const [impl, code] of [[blocked, "NETWORK_ERROR"], [refused, "ORIGIN_NOT_ALLOWED"]]) {
+      globalThis.fetch = impl;
+      err = await failCall();
+      assert.equal(err.code, code);
+      assert.match(err.message, /If https:\/\/shop\.example is not in this app's websites, add it/);
+    }
+
+    // Native apps with their own fetch, and http pages, get no website hint.
+    assert.equal((await failCall({ fetchImpl: blocked })).message, "Failed to fetch");
+    globalThis.fetch = blocked;
+    globalThis.location = { origin: "http://localhost:5173" };
+    assert.equal((await failCall()).message, "Failed to fetch");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  }
+});
