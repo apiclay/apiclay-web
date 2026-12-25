@@ -1,6 +1,6 @@
 {
   "name": "@apiclay/web",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "ApiClay Client Apps Web SDK — public App ID, 7-day passes, cross-tab per-second pacing, attestation hooks, and batch splitting.",
   "homepage": "https://apiclay.com",
   "repository": {
